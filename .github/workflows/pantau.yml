@@ -5,6 +5,8 @@ name: pantau
 on:
   schedule: [{ cron: "*/10 * * * *" }]
   workflow_dispatch:
+    inputs:
+      uji: { description: 'Kirim pesan uji ke Telegram', type: boolean, default: false }
 permissions: { issues: write, contents: write }
 concurrency: pantau
 jobs:
@@ -38,6 +40,7 @@ jobs:
           gh label create server-mati -R "$GITHUB_REPOSITORY" -c B60205 2>/dev/null || true
           buka=$(gh issue list -R "$GITHUB_REPOSITORY" -l server-mati -s open --json number -q '.[0].number')
           jam=$(TZ=Asia/Jakarta date '+%d %b %H:%M WIB')
+          if [ "${{ inputs.uji }}" = "true" ]; then kirim "🧪 Uji alarm server JNI ($jam): pengecek dari GitHub aktif, cek tiap 10 menit. Situs gagal:${GAGAL:- tidak ada}."; fi
           if [ -n "$GAGAL" ]; then
             if [ -z "$buka" ]; then
               gh issue create -R "$GITHUB_REPOSITORY" -l server-mati -t "Server mati $jam" -b "Tidak bisa dibuka:$GAGAL"
