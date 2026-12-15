@@ -1,0 +1,60 @@
+# Pengecek server JNI dari luar (Iwan 15 Des 2026): tiap 10 menit buka situs bot & halaman iklan.
+# Gagal 3x dalam ±2 menit -> 1 pesan Telegram "mati"; pulih -> 1 pesan "normal lagi".
+# Status disimpan sebagai issue berlabel "server-mati" (terbuka = sedang mati).
+name: pantau
+on:
+  schedule: [{ cron: "*/10 * * * *" }]
+  workflow_dispatch:
+permissions: { issues: write, contents: write }
+concurrency: pantau
+jobs:
+  cek:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Cek situs
+        id: cek
+        run: |
+          gagal=""
+          for u in https://jnibot.my.id/masuk https://modul.jnibot.my.id/masuk https://pesan.guruidaman.id/b; do
+            ok=0
+            for i in 1 2 3; do
+              k=$(curl -s -o /dev/null -w '%{http_code}' -m 20 "$u" || true)
+              if [ "$k" -ge 200 ] 2>/dev/null && [ "$k" -lt 500 ]; then ok=1; break; fi
+              sleep 45
+            done
+            [ $ok = 1 ] || gagal="$gagal $u($k)"
+          done
+          echo "gagal=$gagal" >> "$GITHUB_OUTPUT"
+          echo "Gagal:${gagal:- tidak ada}"
+      - name: Kabari Telegram
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GAGAL: ${{ steps.cek.outputs.gagal }}
+        run: |
+          kirim() { curl -s -m 20 "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=$1" -o /dev/null -w 'telegram %{http_code}\n'; }
+          gh label create server-mati -R "$GITHUB_REPOSITORY" -c B60205 2>/dev/null || true
+          buka=$(gh issue list -R "$GITHUB_REPOSITORY" -l server-mati -s open --json number -q '.[0].number')
+          jam=$(TZ=Asia/Jakarta date '+%d %b %H:%M WIB')
+          if [ -n "$GAGAL" ]; then
+            if [ -z "$buka" ]; then
+              gh issue create -R "$GITHUB_REPOSITORY" -l server-mati -t "Server mati $jam" -b "Tidak bisa dibuka:$GAGAL"
+              kirim "🚨 SERVER JNI TIDAK BISA DIBUKA sejak ±$jam. Bot WA umroh & modul kemungkinan ikut mati. Gagal:$GAGAL. Server: ServerPoint 216.108.231.237. Minta Claude cek."
+            fi
+          elif [ -n "$buka" ]; then
+            gh issue close "$buka" -R "$GITHUB_REPOSITORY" -c "Pulih $jam"
+            kirim "✅ Server JNI sudah normal lagi ($jam)."
+          fi
+      - name: Jaga jadwal tetap hidup
+        # GitHub mematikan jadwal kalau repo publik 60 hari tanpa commit -> commit kecil kalau commit terakhir > 30 hari
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          akhir=$(gh api "repos/${{ github.repository }}/commits?per_page=1" -q '.[0].commit.committer.date')
+          [ $(( $(date -u +%s) - $(date -u -d "$akhir" +%s) )) -gt 2592000 ] || exit 0
+          git clone -q "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" r && cd r
+          date -u > .hidup && git add .hidup
+          git -c user.name=pantau -c user.email=pantau@users.noreply.github.com commit -qm "jaga jadwal" && git push -q
